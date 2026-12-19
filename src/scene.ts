@@ -49,7 +49,7 @@ const VS = `#version 300 es
 precision highp float;
 uniform vec2 uView; uniform float uFlip;
 ${CAM}${PLACE}
-out vec3 vW, vN, vL; out float vK; flat out vec4 vS, vC;
+centroid out vec3 vW, vN; out vec3 vL; out float vK; flat out vec4 vS, vC;
 void main(){
   vL = a; vK = k; vS = vec4(iC.w, iS.w, iK.w, 0.0); vC = vec4(iK.rgb, 1.0);
   vW = iC.xyz + turn(iQ, a * iS.xyz); vN = turn(iQ, b / iS.xyz);
@@ -58,7 +58,7 @@ void main(){
 const FS = `#version 300 es
 ${COMMON}
 precision highp sampler2DShadow;
-in vec3 vW, vN, vL; in float vK; flat in vec4 vS, vC;
+centroid in vec3 vW, vN; in vec3 vL; in float vK; flat in vec4 vS, vC;
 uniform vec3 uLens, uKey, uKeyCol, uUp, uDown, uFz2; uniform float uDay, uFlip, uMirror, uFloor, uCut, uSpin; uniform vec2 uHaze;
 uniform mat3 uSun; uniform vec4 uSunAt; uniform sampler2DShadow uShadow; uniform float uTaps;
 out vec4 o;
@@ -107,7 +107,8 @@ void main(){
 #ifdef CUT
   if (hide > 0.985) discard;
 #endif
-  vec3 V = normalize(uLens - vW), n = normalize(vN); if (dot(n, V) < 0.0) n = -n;
+  vec3 V = normalize(uLens - vW), n = normalize(vN); if (gl_FrontFacing == (uFlip < 0.0)) n = -n;
+  float side = dot(n, V); if (side < 0.0) n = normalize(n - V * (side - 0.001)); // na beirada, a normal não passa para trás
   vec3 base = vC.rgb; float emit = vS.x, gloss = vS.y;
   float nl = dot(n, uKey), sun = nl <= 0.0 ? 0.0 : uFlip < 0.0 ? 0.8 : sunlight(vW, n); // no reflexo, sem conta de sombra
   float low = uFloor > 0.5 ? mix(0.42, 1.0, smoothstep(0.0, 1.5, vW.y + n.y * 0.6)) : 1.0; // perto do chão chega menos luz

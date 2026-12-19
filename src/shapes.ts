@@ -5,7 +5,7 @@ import logo from './logo.json';
 
 export interface Geo { v: Float32Array; n: Float32Array; k: Float32Array; idx: Uint32Array }
 type Ring = [number, number][];
-const { sin, cos, PI, hypot, max, min, abs, sign, atan2 } = Math;
+const { sin, cos, PI, hypot, max, min, abs, atan2 } = Math;
 const clamp = (x: number, a = 0, b = 1) => min(b, max(a, x));
 
 /** cubo de lado 1 com as quinas arredondadas */
@@ -50,32 +50,27 @@ export const belt = (low: boolean): Geo => sweep((t) => { const s = LANE.a + (LA
 
 /* ------------------------------------------------------- o símbolo */
 const area = (r: Ring) => r.reduce((s, a, i) => { const b = r[(i + 1) % r.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
+/** O contorno já vem com as quinas arredondadas. O chanfro acompanha a largura:
+    onde a peça afina, ele afina junto e nunca passa da metade dela. */
 function extrude(ring: Ring, depth: number, bevel: number, order: (x: number, y: number) => number, steps: number): Geo {
   const R = area(ring) > 0 ? ring : [...ring].reverse(), N = R.length, v: number[] = [], n: number[] = [], k: number[] = [], idx: number[] = [], z = depth / 2;
-  // normal de cada lado e, por vértice, a média (curva) ou a do próprio lado (quina)
   const E = R.map((a, i) => { const b = R[(i + 1) % N], l = hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[1] - a[1]) / l, -(b[0] - a[0]) / l]; });
-  const J = R.map((_, i) => { const a = E[(i + N - 1) % N], b = E[i], d = a[0] * b[0] + a[1] * b[1], m = [a[0] + b[0], a[1] + b[1]], l = hypot(m[0], m[1]) || 1; return { soft: d > 0.8, n: [m[0] / l, m[1] / l], push: 1 / max(0.45, l / 2) }; });
-  // nas pontas finas o chanfro encolhe, para um lado não atravessar o outro
-  const room = R.map((p, i) => { let best = 9; const d = [-J[i].n[0], -J[i].n[1]]; for (let j = 0; j < N; j++) { if (j === i || j === (i + N - 1) % N) continue; const a = R[j], b = R[(j + 1) % N], e = [b[0] - a[0], b[1] - a[1]], q = d[0] * e[1] - d[1] * e[0]; if (abs(q) < 1e-9) continue; const t = ((a[0] - p[0]) * e[1] - (a[1] - p[1]) * e[0]) / q, u = ((a[0] - p[0]) * d[1] - (a[1] - p[1]) * d[0]) / q; if (t > 1e-4 && u >= 0 && u <= 1) best = min(best, t); } return best; });
-  const tips = R.map((p, i) => { let m = min(1, (room[i] * 0.4) / bevel); R.forEach((o, j) => { const a = E[(j + N - 1) % N], b = E[j]; if (a[0] * b[0] + a[1] * b[1] < -0.2) m = min(m, 0.04 + hypot(p[0] - o[0], p[1] - o[1]) * 1.6); }); return clamp(m, 0.02, 1); });
-  const inset = (d: number) => R.map((p, i) => [p[0] - J[i].n[0] * d * J[i].push * tips[i], p[1] - J[i].n[1] * d * J[i].push * tips[i]] as [number, number]);
-  const rings = Array.from({ length: steps + 1 }, (_, i) => { const a = (i / steps) * (PI / 2); return { r: inset(bevel * (1 - cos(a))), z: z - bevel + bevel * sin(a), nr: cos(a), nz: sin(a) }; });
-  const put = (p: [number, number], zz: number, a: number, b: number, c: number) => { v.push(p[0], p[1], zz); n.push(a, b, c); k.push(order(p[0], p[1])); };
-  const top = rings[steps].r, tri = earcut(top.flat());
-  for (const s of [1, -1]) { const b = v.length / 3; top.forEach((p) => put(p, z * s, 0, 0, s)); for (let i = 0; i < tri.length; i += 3) idx.push(b + tri[i], b + tri[i + 1], b + tri[i + 2]); }
-  const band = (A: typeof rings[0], B: typeof rings[0], sa: number, sb: number) => { for (let i = 0; i < N; i++) { const j = (i + 1) % N, b = v.length / 3, na = J[i].soft ? J[i].n : E[i], nb = J[j].soft ? J[j].n : E[i]; put(A.r[i], A.z * sa, na[0] * A.nr, na[1] * A.nr, A.nz * sa); put(A.r[j], A.z * sa, nb[0] * A.nr, nb[1] * A.nr, A.nz * sa); put(B.r[i], B.z * sb, na[0] * B.nr, na[1] * B.nr, B.nz * sb); put(B.r[j], B.z * sb, nb[0] * B.nr, nb[1] * B.nr, B.nz * sb); idx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3); } };
-  band(rings[0], rings[0], -1, 1); for (let i = 0; i < steps; i++) { band(rings[i], rings[i + 1], 1, 1); band(rings[i], rings[i + 1], -1, -1); }
+  const J = E.map((b, i) => { const a = E[(i + N - 1) % N], x = a[0] + b[0], y = a[1] + b[1], l = hypot(x, y) || 1; return [x / l, y / l]; });
+  // o maior círculo que encosta neste ponto por dentro diz quanto chanfro cabe
+  const room = R.map((p, i) => { let t = 9; for (const q of R) { const x = p[0] - q[0], y = p[1] - q[1], d = x * J[i][0] + y * J[i][1]; if (d > 1e-6) t = min(t, (x * x + y * y) / (2 * d)); } return min(1, (t * 0.92) / bevel); });
+  const layer = (a: number, s: number) => R.forEach((p, i) => { const m = room[i], d = bevel * m * (1 - cos(a)), l = hypot(cos(a), m * sin(a)); v.push(p[0] - J[i][0] * d, p[1] - J[i][1] * d, s * (z - bevel + bevel * sin(a))); n.push((J[i][0] * cos(a)) / l, (J[i][1] * cos(a)) / l, (s * m * sin(a)) / l); k.push(order(p[0], p[1])); });
+  for (let i = steps; i >= 0; i--) layer((i / steps) * (PI / 2), -1); for (let i = 0; i <= steps; i++) layer((i / steps) * (PI / 2), 1);
+  const last = (2 * steps + 1) * N, tri = earcut(v.slice(last * 3), undefined, 3); for (let i = 0; i < tri.length; i += 3) idx.push(tri[i], tri[i + 1], tri[i + 2], last + tri[i], last + tri[i + 1], last + tri[i + 2]);
+  for (let r = 0; r < 2 * steps + 1; r++) for (let i = 0; i < N; i++) { const j = (i + 1) % N, a = r * N + i, b = r * N + j; idx.push(a, b, a + N, a + N, b, b + N); }
   return { v: new Float32Array(v), n: new Float32Array(n), k: new Float32Array(k), idx: new Uint32Array(idx) };
 }
 function join(...g: Geo[]): Geo {
   const o: Geo = { v: new Float32Array(g.reduce((s, a) => s + a.v.length, 0)), n: new Float32Array(g.reduce((s, a) => s + a.n.length, 0)), k: new Float32Array(g.reduce((s, a) => s + a.k.length, 0)), idx: new Uint32Array(g.reduce((s, a) => s + a.idx.length, 0)) };
   let a = 0, b = 0; for (const x of g) { o.v.set(x.v, a * 3); o.n.set(x.n, a * 3); o.k.set(x.k, a); for (let i = 0; i < x.idx.length; i++) o.idx[b + i] = x.idx[i] + a; a += x.k.length; b += x.idx.length; } return o;
 }
-/** no celular, metade dos pontos do contorno; as quinas ficam */
-const thin = (r: Ring, low: boolean): Ring => (low ? r.filter((p, i) => { const a = r[(i + r.length - 1) % r.length], b = r[(i + 1) % r.length], u = [p[0] - a[0], p[1] - a[1]], w = [b[0] - p[0], b[1] - p[1]]; return i % 3 === 0 || (u[0] * w[0] + u[1] * w[1]) / (hypot(u[0], u[1]) * hypot(w[0], w[1]) || 1) < 0.93; }) : r);
-/** a nuvem se desenha da esquerda para a direita, por cima */
-export const cloud = (low: boolean): Geo => join(...(logo.cloud as Ring[]).map((r) => extrude(thin(r, low), 1.0, 0.12, (x, y) => clamp(0.02 + 0.96 * (1 - atan2(y - 1.1, x) / PI)), low ? 2 : 5)));
-export const ribbon = (low: boolean): Geo => extrude(thin(logo.ribbon as Ring, low), 1.3, 0.06, (x) => clamp((x + 4.8) / 9.6), low ? 2 : 4);
+/** a nuvem se desenha da esquerda para a direita, por cima; a ponta de baixo, à esquerda, é o começo */
+const sweepAt = (x: number, y: number) => { const a = atan2(y - 1.1, x); return clamp(0.02 + 0.96 * (1 - (a < -PI / 2 ? a + 2 * PI : a) / PI)); };
+export const cloud = (low: boolean): Geo => join(...(logo.cloud as Ring[]).map((r) => extrude(r, 1.0, 0.1, sweepAt, low ? 3 : 5)));
+export const ribbon = (low: boolean): Geo => extrude(logo.ribbon as Ring, 1.3, 0.06, (x) => clamp((x + 4.8) / 9.6), low ? 2 : 4);
 /** x, y, largura e altura de cada quadradinho */
 export const SQUARES = logo.squares as [number, number, number, number][];
-void sign;

@@ -26,7 +26,7 @@ do terceiro) e `__film.close(q)` (o fim, de 0 a 1).
 | Desenho 3D (WebGL2 puro) | `src/scene.ts`, `src/shapes.ts` |
 | Rolagem e troca da página parada pelo filme | `src/stage.ts` |
 | Laços 3D das etapas e dos projetos | `src/loops.ts` |
-| Contorno do logo | `src/logo.json` |
+| Contorno do logo | `src/logo.json`, refeito por `scripts/contorno.py` |
 | Imagens paradas (etapas, projetos, versão sem movimento) | `node scripts/quadros.mjs`, com o `npm run dev` aberto |
 
 Sem WebGL2, sem placa de vídeo ou com "Ver sem movimento", a mesma página aparece

@@ -53,6 +53,31 @@ function move(u: number): Cast {
   return { items, puffs };
 }
 
+/* artigos: a página do meio se escreve, e a fila anda uma casa */
+const LINES: [number, number, V3][] = [[1.25, 0.30, O], [1.80, 0.13, I], [1.62, 0.13, I], [1.80, 0.13, I], [1.10, 0.13, I]], LEFT = -0.92;
+const write = (a: number, b: number, yaw: number) => (u: number): Cast => {
+  const items: Item[] = [], step = go(u, 0.74, 0.97), n = LINES.length, at = (j: number) => 2.56 - j * 0.46 - (j ? 0.10 : 0);
+  for (let i = a; i <= b; i++) {
+    const x = (i - step) * 3.15, lift = i === 0 ? 0.10 * ramp(u, 0, 0.08) * (1 - ramp(u, 0.66, 0.74)) : 0; items.push(cube(x, lift, 0, [0.58, 0.64, 0.71], [2.45, 3.15, 0.16], ID, { gloss: 0.35 }));
+    LINES.forEach(([w, h, col], j) => { const k = i < 0 ? 1 : i > 0 ? 0 : ramp(u, 0.05 + j * 0.125, 0.05 + j * 0.125 + 0.105); if (k > 0.01) items.push(cube(x + LEFT + (w * k) / 2, at(j) + lift, 0.11, col, [w * k, h, 0.12], ID, { gloss: 0.5 })); });
+  }
+  // a peça que escreve: corre a linha, volta e desce para a próxima
+  const j = min(n - 1, max(0, Math.floor((u - 0.05) / 0.125))), from = 0.05 + j * 0.125, k = ramp(u, from, from + 0.105), next = j < n - 1 ? ramp(u, from + 0.095, from + 0.135) : 0, w = LINES[j][0];
+  const back = ramp(u, 0.70, 0.80), home = ramp(u, 0.86, 0.99), tip: V3 = [LEFT + mix(w * k + 0.16, 0.1, next), mix(at(j), at(min(n - 1, j + 1)), next), 0.42 + 0.30 * sin(next * PI)], c = mix3(mix3(tip, [0.3, 3.1, 1.3], back), [LEFT + 0.1, at(0), 0.42], home);
+  items.push(cube(c[0], c[1], c[2], O, 0.36, turn(0.5 * PI * back + 0.5 * PI * home, 0, 0), { emit: 0.10, gloss: 0.7 }));
+  return { items, yaw: yaw + 0.05 * wave(u) };
+};
+
+/* contato: o bloco que estava parado ganha cor e sai rolando; chega o próximo */
+function roll(u: number): Cast {
+  const s = 1.5, lit = go(u, 0.14, 0.30), n = 5, g = lin(u, 0.34, 0.88) * n, i = min(n - 1, Math.floor(g)), t = go(g - i, 0, 1), a = (t * PI) / 2, items: Item[] = [cube(0, 0, 0, I, [17, 0.22, 2.3], ID, { gloss: 0.7 })];
+  // gira sobre a quina da frente, como um cubo de verdade
+  const x0 = -2.4 + i * s, px = x0 + s / 2, r = s / Math.SQRT2, c: V3 = [px + r * cos((3 * PI) / 4 - a), 0.22 + r * sin((3 * PI) / 4 - a), 0];
+  if (u < 0.88) items.push({ mesh: 'cube', c, s: [s, s, s], q: turn(0, 0, -a), col: mix3(S, O, lit), gloss: 0.6, emit: 0.16 * near((u - 0.22) * 14) });
+  const drop = lin(u, 0.86, 0.97); if (drop > 0) { const h = 4.6 * (1 - drop * drop), b = drop >= 1 ? 0.10 * sin(lin(u, 0.97, 1) * PI) : 0; items.push(cube(-2.4, 0.22 + h + b, 0, S, s * ramp(u, 0.86, 0.90))); }
+  return { items, yaw: -0.40 + 0.05 * wave(u) };
+}
+
 export const LOOPS: Record<string, Loop> = {
   // a luz passa e mede cada peça
   'etapa-1': { w: 720, h: 540, T: 9, still: 0.2, to: [0, 1.75, 0], yaw: -0.55, pitch: 0.24, fit: [6.6, 5.4], r: 6, cast(u) {
@@ -83,28 +108,34 @@ export const LOOPS: Record<string, Loop> = {
     return { items, yaw: -0.46 + 0.06 * wave(u) };
   } },
   'caso-3': { w: 900, h: 640, T: 13, still: 0.42, to: [0.15, 2.95, 0], yaw: 0.36, pitch: 0.13, fit: [10.9, 7.3], r: 8.4, cast: move },
+  artigos: { w: 900, h: 560, T: 11, still: 0.5, to: [0, 1.72, 0], yaw: -0.42, pitch: 0.16, fit: [8.2, 5.1], r: 7, cast: write(-2, 3, -0.42) },
+  'artigos-largo': { w: 1500, h: 380, T: 11, still: 0.5, to: [0, 1.66, 0], yaw: -0.22, pitch: 0.12, fit: [17, 4.5], r: 11.5, cast: write(-4, 5, -0.22) },
+  contato: { w: 900, h: 560, T: 9, still: 0.5, to: [0, 1.35, 0], yaw: -0.40, pitch: 0.22, fit: [8.8, 4.9], r: 7, cast: roll },
 };
 
 /** o quadro pronto para a cena desenhar */
 export function frame(L: Loop, u: number, dpr: number): Frame {
-  const k = L.cast(u), yaw = k.yaw ?? L.yaw, focal = L.h * 2.1, d = focal * max(L.fit[0] / L.w, L.fit[1] / L.h), c = cos(L.pitch);
+  const k = L.cast(u), yaw = k.yaw ?? L.yaw, focal = max(L.h * 2.1, L.w * 1.1), d = focal * max(L.fit[0] / L.w, L.fit[1] / L.h), c = cos(L.pitch);
   return { w: L.w, h: L.h, dpr, grain: 0, t: 0, to: L.to, eye: [L.to[0] + sin(yaw) * c * d, L.to[1] + sin(L.pitch) * d, L.to[2] + cos(yaw) * c * d], focal, cx: L.w / 2, cy: L.h / 2, mood: PAPER, glowAt: [0, 0, 1], sun: { c: [0, 1.8, 0], r: L.r }, items: k.items, puffs: k.puffs ?? [], floor: true, veil: 0, veilCol: P, spin: 0 };
 }
 
+/** a faixa larga do computador vira um quadro comum no celular */
+const pick = (name: string) => (innerWidth > 860 && LOOPS[`${name}-largo`]) || LOOPS[name];
+
 /** põe os laços na página: uma cena só, pequena, que desenha apenas o que está na tela */
 export function startLoops(create: (c: HTMLCanvasElement, low: boolean, force: boolean, shadow?: number) => import('./scene').Scene | null, low: boolean, force: boolean) {
-  const spots = [...document.querySelectorAll<HTMLElement>('[data-loop]')].map((el) => ({ el, L: LOOPS[el.dataset.loop!], on: false, ready: false, out: document.createElement('canvas'), t: 0 }));
+  const spots = [...document.querySelectorAll<HTMLElement>('[data-loop]')].map((el) => ({ el, L: pick(el.dataset.loop!), on: false, ready: false, out: document.createElement('canvas'), t: 0 }));
   const gl = document.createElement('canvas'); let scene: import('./scene').Scene | null = null, raf = 0, last = 0, gap = 14, slow = 0, clouds = false;
   const wake = () => { if (!raf && !document.hidden && spots.some((s) => s.on)) { last = 0; raf = requestAnimationFrame(tick); } };
   const boot = () => { if (scene) return; scene = create(gl, low, force, 1024); if (!scene) { see.disconnect(); return; } scene.onLost(() => { see.disconnect(); spots.forEach((s) => { s.on = false; s.el.classList.remove('is-drawn'); }); }); fetch(`${import.meta.env.BASE_URL}img/nuvens.webp`).then((r) => r.blob()).then((b) => createImageBitmap(b, { premultiplyAlpha: 'premultiply' })).then((b) => { const put = () => { if (scene!.ready) { scene!.setPuffs(b); clouds = true; } else setTimeout(put, 60); }; put(); }).catch(() => { /* fica a imagem parada */ }); };
   const see = new IntersectionObserver((list) => { for (const e of list) { const s = spots.find((x) => x.el === e.target)!; s.on = e.isIntersecting; } if (spots.some((s) => s.on)) boot(); wake(); }, { rootMargin: '12% 0px' });
   for (const s of spots) { s.out.setAttribute('aria-hidden', 'true'); s.el.append(s.out); see.observe(s.el); }
-  document.addEventListener('visibilitychange', wake);
+  document.addEventListener('visibilitychange', wake); addEventListener('resize', () => spots.forEach((s) => { s.L = pick(s.el.dataset.loop!); }));
   function tick(now: number) {
     raf = 0; if (document.hidden || !spots.some((s) => s.on)) return; raf = requestAnimationFrame(tick);
     if (!scene?.ready || !clouds || (last && now - last < gap)) return;
     const ms = last ? now - last : 16, dt = min(0.05, ms / 1000); last = now; if (ms > gap + 22) { if (++slow > 12) { gap = 30; slow = 0; } } else slow = max(0, slow - 0.3);
-    const live = spots.filter((s) => s.on), cut = min(devicePixelRatio || 1, 2), size = (s: typeof spots[0]) => { const w = min(1100, Math.round(s.el.clientWidth * cut)); return [w, Math.round((w * s.L.h) / s.L.w)]; };
+    const live = spots.filter((s) => s.on), cut = min(devicePixelRatio || 1, 2), size = (s: typeof spots[0]) => { const w = min(s.L.w > 1000 ? 1900 : 1100, Math.round(s.el.clientWidth * cut)); return [w, Math.round((w * s.L.h) / s.L.w)]; };
     const W = max(...live.map((s) => size(s)[0])), H = max(...live.map((s) => size(s)[1])); if (gl.width < W || gl.height < H) scene.resize(max(W, gl.width), max(H, gl.height), 1);
     for (const s of live) {
       const [w, h] = size(s); if (!w) continue; s.t = (s.t + dt / s.L.T) % 1; scene.draw(frame(s.L, (s.t + s.L.still) % 1, w / s.L.w), [w, h]);
