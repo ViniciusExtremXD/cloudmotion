@@ -25,6 +25,7 @@ do terceiro) e `__film.close(q)` (o fim, de 0 a 1).
 | Roteiro: peças, câmera e luz por capítulo | `src/film.ts` |
 | Desenho 3D (WebGL2 puro) | `src/scene.ts`, `src/shapes.ts` |
 | Rolagem e troca da página parada pelo filme | `src/stage.ts` |
+| Laços 3D das etapas e dos projetos | `src/loops.ts` |
 | Contorno do logo | `src/logo.json` |
 | Imagens paradas (etapas, projetos, versão sem movimento) | `node scripts/quadros.mjs`, com o `npm run dev` aberto |
 

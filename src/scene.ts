@@ -16,11 +16,12 @@ export interface Frame {
   w: number; h: number; t: number; eye: V3; to: V3; focal: number; cx: number; cy: number; mood: Mood; glowAt: V3;
   /** centro e raio do que faz sombra */ sun: { c: V3; r: number };
   items: Item[]; puffs: Puff[]; floor: boolean; veil: number; veilCol: V3; spin: number;
+  /** só para os quadros pequenos: pixels por unidade e o grão (0 tira) */ dpr?: number; grain?: number;
 }
 
 const COMMON = `
 precision highp float;
-uniform vec2 uView; uniform float uDpr; uniform vec3 uTop, uMid, uLow, uGlow, uGlowAt; uniform float uHor;
+uniform vec2 uView; uniform float uDpr; uniform vec3 uTop, uMid, uLow, uGlow, uGlowAt; uniform float uHor, uGrain;
 float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 vec2 px(){ return vec2(gl_FragCoord.x, uView.y * uDpr - gl_FragCoord.y) / uDpr; }
 vec3 back(vec2 p){
@@ -32,7 +33,7 @@ const VS_FULL = `#version 300 es
 void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 1.0, 1.0); }`;
 const FS_BACK = `#version 300 es
 ${COMMON}
-out vec4 o; void main(){ o = vec4(back(px()) + (hash(gl_FragCoord.xy) - 0.5) * 0.012, 1.0); }`;
+out vec4 o; void main(){ o = vec4(back(px()) + (hash(gl_FragCoord.xy) - 0.5) * 0.012 * uGrain, 1.0); }`;
 
 const CAM = `
 uniform vec2 uCenter; uniform float uFocal; uniform vec3 uEye, uRx, uUy, uFz;
@@ -119,7 +120,7 @@ void main(){
   }
   c = mix(c, base * 1.9 + 0.12, emit);
   c = tone(c);
-  vec2 p = px(); o = vec4(mix(c, back(p), hide) + (hash(gl_FragCoord.xy) - 0.5) * 0.01, 1.0);
+  vec2 p = px(); o = vec4(mix(c, back(p), hide) + (hash(gl_FragCoord.xy) - 0.5) * 0.01 * uGrain, 1.0);
 }`;
 const VS_SUN = `#version 300 es
 precision highp float;
@@ -171,14 +172,15 @@ void main(){
 const FS_VEIL = `#version 300 es
 precision highp float; uniform vec4 uVeil; out vec4 o; void main(){ o = vec4(uVeil.rgb * uVeil.a, uVeil.a); }`;
 
-export interface Scene { canvas: HTMLCanvasElement; ready: boolean; resize(w: number, h: number, dpr: number): void; setPuffs(src: ImageBitmap): void; draw(f: Frame): void; onLost(cb: () => void): void }
+export interface Scene { canvas: HTMLCanvasElement; ready: boolean; resize(w: number, h: number, dpr: number): void; setPuffs(src: ImageBitmap): void; /** size: desenha só num canto da tela, em pixels */ draw(f: Frame, size?: [number, number]): void; onLost(cb: () => void): void }
 /** todo triângulo olha para fora, para a placa pular o lado que não se vê */
 const outward = ({ v, n, idx }: Geo) => { for (let i = 0; i < idx.length; i += 3) { const [a, b, c] = [idx[i] * 3, idx[i + 1] * 3, idx[i + 2] * 3], ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2]; if ((uy * wz - uz * wy) * (n[a] + n[b] + n[c]) + (uz * wx - ux * wz) * (n[a + 1] + n[b + 1] + n[c + 1]) + (ux * wy - uy * wx) * (n[a + 2] + n[b + 2] + n[c + 2]) < 0) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; } } };
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], unit = (v: V3): V3 => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const { min } = Math;
 export const basis = (eye: V3, to: V3) => { const z = unit(sub(to, eye)), x = unit(cross(z, [0, 1, 0])); return { x, y: cross(x, z), z }; };
 
-export function createScene(canvas: HTMLCanvasElement, low: boolean, force: boolean): Scene | null {
+export function createScene(canvas: HTMLCanvasElement, low: boolean, force: boolean, shadow = 2048): Scene | null {
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: true, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: !force })!;
   if (!gl) return null;
   const info = gl.getExtension('WEBGL_debug_renderer_info'), gpu = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
@@ -202,7 +204,7 @@ export function createScene(canvas: HTMLCanvasElement, low: boolean, force: bool
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.idx, gl.STATIC_DRAW); gl.bindVertexArray(null); M[kind] = { vao, n: g.idx.length };
   };
   let dpr = 1, dead = false, back: Prog, paint: Prog, solid: Prog, sun: Prog, floor: Prog, mist: Prog, veil: Prog, depth: WebGLTexture, buffer: WebGLFramebuffer, puffs: WebGLTexture | undefined;
-  const SIZE = low ? 768 : 2048, TAPS = low ? 4 : 12, none = gl.createVertexArray(), cloudVao = gl.createVertexArray(), lost: (() => void)[] = [];
+  const SIZE = min(shadow, low ? 768 : 2048), TAPS = low ? (shadow < 2048 ? 9 : 4) : 12, none = gl.createVertexArray(), cloudVao = gl.createVertexArray(), lost: (() => void)[] = [];
   const fail = () => { if (!dead) { dead = true; lost.forEach((f) => f()); } };
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fail(); });
 
@@ -235,7 +237,7 @@ export function createScene(canvas: HTMLCanvasElement, low: boolean, force: bool
   const work = () => { if (dead || gl.isContextLost()) return; if (!jobs[job]()) job++; if (job < jobs.length) requestAnimationFrame(work); else self.ready = !dead; };
   requestAnimationFrame(work);
 
-  function draw(f: Frame) {
+  function draw(f: Frame, size?: [number, number]) {
     if (!self.ready || dead) return;
     const g = gl, m = f.mood, B = basis(f.eye, f.to), L = unit(m.key), lx = unit(cross([0, 1, 0.001], L)), ly = cross(L, lx), LM = [lx[0], ly[0], L[0], lx[1], ly[1], L[1], lx[2], ly[2], L[2]];
     // as peças de cada tipo, com a medida do desenho (cut) por tipo
@@ -249,14 +251,14 @@ export function createScene(canvas: HTMLCanvasElement, low: boolean, force: bool
     const all = (p: Prog, kinds = KINDS) => { for (const kind of kinds) if (n[kind] && cut[kind] > 0) { g.uniform1f(p.u('uCut'), cut[kind]); if (cut[kind] > 1) g.enable(g.CULL_FACE); g.bindVertexArray(M[kind].vao); g.drawElementsInstanced(g.TRIANGLES, M[kind].n, g.UNSIGNED_INT, 0, n[kind]); g.disable(g.CULL_FACE); } };
     const REST: Kind[] = ['arch', 'belt', 'cloud', 'ribbon'];
     const look = (p: Prog) => { // fundo e câmera, iguais em todos
-      g.useProgram(p.p); g.uniform2f(p.u('uView'), f.w, f.h); g.uniform1f(p.u('uDpr'), dpr); g.uniform3fv(p.u('uTop'), m.top); g.uniform3fv(p.u('uMid'), m.mid); g.uniform3fv(p.u('uLow'), m.low); g.uniform1f(p.u('uHor'), m.hor); g.uniform3fv(p.u('uGlow'), m.glow); g.uniform3fv(p.u('uGlowAt'), f.glowAt);
+      g.useProgram(p.p); g.uniform2f(p.u('uView'), f.w, f.h); g.uniform1f(p.u('uDpr'), f.dpr ?? dpr); g.uniform1f(p.u('uGrain'), f.grain ?? 1); g.uniform3fv(p.u('uTop'), m.top); g.uniform3fv(p.u('uMid'), m.mid); g.uniform3fv(p.u('uLow'), m.low); g.uniform1f(p.u('uHor'), m.hor); g.uniform3fv(p.u('uGlow'), m.glow); g.uniform3fv(p.u('uGlowAt'), f.glowAt);
       g.uniform2f(p.u('uCenter'), f.cx, f.cy); g.uniform1f(p.u('uFocal'), f.focal); g.uniform3fv(p.u('uEye'), f.eye); g.uniform3fv(p.u('uRx'), B.x); g.uniform3fv(p.u('uUy'), B.y); g.uniform3fv(p.u('uFz'), B.z); g.uniform2fv(p.u('uHaze'), m.haze);
       g.uniformMatrix3fv(p.u('uSun'), false, LM); g.uniform4f(p.u('uSunAt'), f.sun.c[0], f.sun.c[1], f.sun.c[2], f.sun.r); g.uniform1i(p.u('uShadow'), 0); g.uniform1f(p.u('uTaps'), TAPS);
     };
     // 1. a sombra
     g.disable(g.BLEND); g.disable(g.CULL_FACE); g.enable(g.DEPTH_TEST); g.depthMask(true); g.depthFunc(g.LEQUAL);
     g.bindFramebuffer(g.FRAMEBUFFER, buffer); g.viewport(0, 0, SIZE, SIZE); g.clear(g.DEPTH_BUFFER_BIT); g.useProgram(sun.p); g.uniformMatrix3fv(sun.u('uSun'), false, LM); g.uniform4f(sun.u('uSunAt'), f.sun.c[0], f.sun.c[1], f.sun.c[2], f.sun.r); g.uniform1f(sun.u('uFloor'), f.floor ? 1 : 0); g.enable(g.POLYGON_OFFSET_FILL); g.polygonOffset(1.6, 3); all(sun); g.disable(g.POLYGON_OFFSET_FILL);
-    g.bindFramebuffer(g.FRAMEBUFFER, null); g.viewport(0, 0, canvas.width, canvas.height); g.clear(g.DEPTH_BUFFER_BIT);
+    g.bindFramebuffer(g.FRAMEBUFFER, null); g.viewport(0, 0, size ? size[0] : canvas.width, size ? size[1] : canvas.height); g.clear(g.DEPTH_BUFFER_BIT);
     g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, depth);
     // 2. o fundo
     g.disable(g.DEPTH_TEST); look(back); g.bindVertexArray(none); g.drawArrays(g.TRIANGLES, 0, 3); g.enable(g.DEPTH_TEST);

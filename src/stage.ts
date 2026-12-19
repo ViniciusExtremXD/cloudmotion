@@ -73,7 +73,7 @@ export function play(film: Film): boolean {
   addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') { R.tmx = e.clientX / S.w - 0.5; R.tmy = e.clientY / S.h - 0.5; } }, { passive: true });
 
   R.scale = min(devicePixelRatio || 1, low ? 2 : 1.75); resize();
-  addEventListener('resize', resize); new ResizeObserver(measure).observe(sheet);
+  addEventListener('resize', resize); let later = 0; new ResizeObserver(() => { clearTimeout(later); later = window.setTimeout(measure, 160); }).observe(sheet); // um texto que se abre muda a altura a cada quadro: mede quando parar
   if (reading && !go(reading.id, 'instant')) reading.scrollIntoView({ behavior: 'instant', block: 'start' });
   R.raw = readP(); S.x = read(R.raw); S.q = readQ(); texts(false);
   Promise.resolve(document.fonts?.ready).then(measure);
