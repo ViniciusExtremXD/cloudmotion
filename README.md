@@ -4,7 +4,7 @@ Página única da CloudMotion. A rolagem conduz um filme 3D em que os quadradinh
 laranja do logo contam a história: viram um bloco pesado, se abrem, andam pela
 esteira de entregas, sobem para a nuvem, escrevem 2020 e voltam para o logo.
 
-Prévia: https://viniciusextremxd.github.io/cloudmotion-filme/ (com `noindex`)
+Prévia: https://viniciusextremxd.github.io/cloudmotion/ (com `noindex`)
 
 ## Rodar
 

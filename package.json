@@ -1,5 +1,5 @@
 {
-  "name": "cloudmotion-filme",
+  "name": "cloudmotion",
   "version": "1.0.0",
   "scripts": {
     "dev": "vite",
